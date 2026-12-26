@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>测试</title>
+    <style>
+    button{padding:10px 20px;border:0;border-radius:8px;background:linear-gradient(135deg,#60a5fa 0%,#3b82f6 38%,#1d4ed8 75%,#1e3a8a 100%);color:#fff;font:inherit;font-size:20px;cursor:pointer;margin:6px 0;box-shadow:0 2px 6px rgba(37,99,235,.22);transition:filter .18s,box-shadow .18s}
+    button:hover{filter:brightness(1.12);box-shadow:0 5px 14px rgba(37,99,235,.36)}
+    #mode-toggle{position:fixed;top:14px;right:14px;z-index:10000;margin:0;padding:8px 14px;border:1px solid #d1d5db;border-radius:8px;background:#9ca3af;color:#fff;font:inherit;font-size:14px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.15);transition:background .18s}
+    #mode-toggle:hover{background:#6b7280}
+    body.party br{display:none}
+    body.party button:not(#mode-toggle){position:fixed;left:0;top:0;margin:0;cursor:grab;user-select:none;touch-action:none;will-change:transform}
+    body.party button:not(#mode-toggle):active{cursor:grabbing}
+    </style>
+</head>
+<body>
+<button id="mode-toggle" type="button" title="点击切换正经模式 / 娱乐模式">正经模式</button>
+
+    <input type="text" placeholder="用户名"><br>
+    <input type="password" placeholder="密码"><br>
+    <button>登录</button>
+<script>
+(() => {
+  const toggle = document.getElementById('mode-toggle');
+  const btns = Array.from(document.querySelectorAll('button:not(#mode-toggle)'));
+  if (!toggle || !btns.length) return;
+  const W = () => window.innerWidth;
+  const H = () => window.innerHeight;
+  const clamp = (v, lo, hi) => v < lo ? lo : (v > hi ? hi : v);
+  let party = false, bodies = [], raf = 0, bound = false;
+  let drag = null, ox = 0, oy = 0, lx = 0, ly = 0, downX = 0, downY = 0, moved = false;
+
+  const limit = b => {
+    const m = 24;
+    if (b.x < m) { b.x = m; b.vx = Math.abs(b.vx) * 0.9; b.va += b.vy * 0.05; }
+    if (b.x + b.w > W() - m) { b.x = W() - m - b.w; b.vx = -Math.abs(b.vx) * 0.9; b.va -= b.vy * 0.05; }
+    if (b.y < m) { b.y = m; b.vy = Math.abs(b.vy) * 0.9; b.va -= b.vx * 0.05; }
+    if (b.y + b.h > H() - m) { b.y = H() - m - b.h; b.vy = -Math.abs(b.vy) * 0.9; b.va += b.vx * 0.05; }
+  };
+  const draw = b => {
+    b.el.style.transform = `translate3d(${b.x}px,${b.y}px,0) rotate(${b.a}deg)`;
+  };
+
+  window.addEventListener('pointermove', e => {
+    if (!party || !drag) return;
+    const b = drag;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) moved = true;
+    const dx = e.clientX - lx, dy = e.clientY - ly;
+    b.vx = clamp(dx * 1.15, -32, 32);
+    b.vy = clamp(dy * 1.15, -32, 32);
+    b.va += (dx - dy) * 0.06;
+    b.x = e.clientX - ox; b.y = e.clientY - oy;
+    lx = e.clientX; ly = e.clientY;
+    limit(b);
+    draw(b);
+  });
+  window.addEventListener('pointerup', () => {
+    if (!party || !drag) return;
+    const b = drag;
+    b.drag = false;
+    b.el.style.zIndex = '1';
+    b.vx = clamp(b.vx * 1.35, -34, 34);
+    b.vy = clamp(b.vy * 1.35, -34, 34);
+    drag = null;
+    setTimeout(() => { moved = false; }, 0);
+  });
+  window.addEventListener('click', e => {
+    if (!party || e.target === toggle) return;
+    if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; }
+  }, true);
+
+  function tick() {
+    if (!party) return;
+    for (let i = 0; i < bodies.length; i++) {
+      const a = bodies[i];
+      if (!a.drag) {
+        a.x += a.vx; a.y += a.vy;
+        a.vx *= 0.9985; a.vy *= 0.9985;
+        const sp = Math.hypot(a.vx, a.vy);
+        if (sp < 0.7) {
+          const ang = Math.random() * Math.PI * 2;
+          a.vx += Math.cos(ang) * 0.35;
+          a.vy += Math.sin(ang) * 0.35;
+        }
+        if (sp > 30) { a.vx *= 30 / sp; a.vy *= 30 / sp; }
+        a.va = clamp(a.va * 0.996, -9, 9);
+        a.a += a.va;
+        limit(a);
+      }
+      for (let j = i + 1; j < bodies.length; j++) {
+        const b = bodies[j];
+        const dx = (b.x + b.w / 2) - (a.x + a.w / 2);
+        const dy = (b.y + b.h / 2) - (a.y + a.h / 2);
+        const dist = Math.hypot(dx, dy);
+        const min = a.r + b.r;
+        if (dist >= min) continue;
+        const nx = dist > 0.001 ? dx / dist : Math.cos(i * 2.4 + j);
+        const ny = dist > 0.001 ? dy / dist : Math.sin(i * 2.4 + j);
+        const overlap = (min - dist) / 2;
+        const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (!a.drag) { a.x -= nx * overlap; a.y -= ny * overlap; }
+        if (!b.drag) { b.x += nx * overlap; b.y += ny * overlap; }
+        if (vn < 0) {
+          const imp = -(1 + 0.92) * vn / 2;
+          if (!a.drag) { a.vx -= imp * nx; a.vy -= imp * ny; a.va -= imp * 0.12 * ny + 0.15; }
+          if (!b.drag) { b.vx += imp * nx; b.vy += imp * ny; b.va += imp * 0.12 * nx - 0.15; }
+        }
+        limit(a); limit(b);
+      }
+      draw(a);
+    }
+    raf = requestAnimationFrame(tick);
+  }
+
+  toggle.addEventListener('click', () => {
+    party = !party;
+    if (party) {
+      const rects = btns.map(el => el.getBoundingClientRect());
+      document.body.classList.add('party');
+      bodies = btns.map((el, i) => {
+        const w = rects[i].width, h = rects[i].height;
+        return {
+          el, w, h,
+          r: Math.min(w, h) * 0.55 + Math.max(w, h) * 0.22,
+          x: clamp(rects[i].left, 24, Math.max(24, W() - 24 - w)),
+          y: clamp(rects[i].top, 24, Math.max(24, H() - 24 - h)),
+          vx: (Math.random() - 0.5) * 5,
+          vy: (Math.random() - 0.5) * 5,
+          a: Math.random() * 360,
+          va: (Math.random() - 0.5) * 3.5,
+          drag: false
+        };
+      });
+      if (!bound) {
+        bound = true;
+        bodies.forEach(b => {
+          b.el.addEventListener('pointerdown', e => {
+            if (!party) return;
+            drag = b; b.drag = true;
+            b.el.style.zIndex = '999';
+            const rect = b.el.getBoundingClientRect();
+            ox = e.clientX - rect.left; oy = e.clientY - rect.top;
+            lx = e.clientX; ly = e.clientY;
+            downX = e.clientX; downY = e.clientY;
+            moved = false; b.vx = 0; b.vy = 0;
+            try { b.el.setPointerCapture(e.pointerId); } catch (err) {}
+          });
+        });
+      }
+      bodies.forEach(draw);
+      toggle.textContent = '娱乐模式';
+      raf = requestAnimationFrame(tick);
+    } else {
+      cancelAnimationFrame(raf); raf = 0;
+      drag = null; moved = false;
+      document.body.classList.remove('party');
+      btns.forEach(el => { el.style.transform = ''; el.style.zIndex = ''; });
+      toggle.textContent = '正经模式';
+    }
+  });
+})();
+</script>
+</body>
+</html>
