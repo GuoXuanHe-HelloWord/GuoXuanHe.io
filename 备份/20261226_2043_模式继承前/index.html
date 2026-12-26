@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>测试</title>
+    <style>
+    button{padding:10px 20px;border:0;border-radius:8px;background:linear-gradient(90deg,#ff4757 0%,#ff7f50 14%,#ffa502 28%,#2ed573 42%,#00d2d3 56%,#1e90ff 70%,#a55eea 84%,#ff4757 100%);background-size:200% 100%;background-repeat:repeat-x;background-position:0% 50%;animation:rainbow-flow 7s linear infinite;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.3);font:inherit;font-size:20px;cursor:pointer;margin:6px 0;box-shadow:0 2px 8px rgba(0,0,0,.16);transition:filter .18s,box-shadow .18s}
+    button:hover{filter:brightness(1.12);box-shadow:0 5px 16px rgba(0,0,0,.24)}
+    #mode-toggle{position:fixed;top:6px;right:6px;z-index:10000;margin:0;padding:3px 7px;border:0;border-radius:6px;background:rgba(107,114,128,.12);color:rgba(55,65,81,.42);font:inherit;font-size:11px;line-height:1.2;cursor:pointer;box-shadow:none;opacity:.32;transition:opacity .2s,background .2s;animation:none}
+    #mode-toggle:hover,#mode-toggle:focus-visible{opacity:1;background:rgba(107,114,128,.28);color:#374151}
+    /* background-size:200% 配 position 0%→200% 恰好平移一整个渐变周期，首尾同色无缝 */
+    button:nth-of-type(2n){animation-delay:-2.3s;animation-duration:8.2s}
+    button:nth-of-type(3n){animation-delay:-4.7s;animation-duration:6.1s}
+    button:nth-of-type(5n){animation-delay:-1.1s;animation-duration:9.4s}
+    @keyframes rainbow-flow{0%{background-position:0% 50%}100%{background-position:200% 50%}}
+    @media (prefers-reduced-motion:reduce){button:not(#mode-toggle){animation:none}}
+    body.party br{display:none}
+    body.party button:not(#mode-toggle){position:fixed;left:0;top:0;margin:0;cursor:grab;user-select:none;touch-action:none;will-change:transform}
+    body.party button:not(#mode-toggle):active{cursor:grabbing}
+    </style>
+</head>
+<body>
+<button id="mode-toggle" type="button" title="切换正经模式 / 娱乐模式（娱乐模式禁用右键菜单，右键按钮可分裂）">正经模式</button>
+
+    <input type="text" placeholder="用户名"><br>
+    <input type="password" placeholder="密码"><br>
+    <button>登录</button>
+<script>
+(() => {
+  const toggle = document.getElementById('mode-toggle');
+  const btns = Array.from(document.querySelectorAll('button:not(#mode-toggle)'));
+  if (!toggle || !btns.length) return;
+  const W = () => window.innerWidth, H = () => window.innerHeight;
+  const clamp = (v, lo, hi) => v < lo ? lo : (v > hi ? hi : v);
+  const DEG = Math.PI / 180;
+  const MAX_GEN = 6, MAX_BODIES = 128;
+  let party = false, bodies = [], raf = 0, bound = false;
+  let drag = null, ox = 0, oy = 0, lx = 0, ly = 0, downX = 0, downY = 0, moved = false;
+
+  const axes = b => {
+    const t = b.a * DEG, c = Math.cos(t), s = Math.sin(t);
+    return [[c, s], [-s, c]];
+  };
+  const corners = b => {
+    const [ux, uy] = axes(b), hw = b.w / 2, hh = b.h / 2;
+    const cx = b.x + hw, cy = b.y + hh;
+    return [
+      [cx + ux[0]*hw + uy[0]*hh, cy + ux[1]*hw + uy[1]*hh],
+      [cx + ux[0]*hw - uy[0]*hh, cy + ux[1]*hw - uy[1]*hh],
+      [cx - ux[0]*hw + uy[0]*hh, cy - ux[1]*hw + uy[1]*hh],
+      [cx - ux[0]*hw - uy[0]*hh, cy - ux[1]*hw - uy[1]*hh]
+    ];
+  };
+  const mass = b => Math.max(0.3, b.w * b.h / 6000);
+  const inertia = b => { const m = mass(b); return m * (b.w*b.w + b.h*b.h) / 12; };
+
+  const limit = b => {
+    const m = 12, pts = corners(b);
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of pts) {
+      if (p[0] < minX) minX = p[0];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1];
+      if (p[1] > maxY) maxY = p[1];
+    }
+    if (minX < m) { b.x += m - minX; b.vx = Math.abs(b.vx) * 0.88; b.va += b.vy * 0.04; }
+    else if (maxX > W() - m) { b.x -= maxX - (W() - m); b.vx = -Math.abs(b.vx) * 0.88; b.va -= b.vy * 0.04; }
+    if (minY < m) { b.y += m - minY; b.vy = Math.abs(b.vy) * 0.88; b.va -= b.vx * 0.04; }
+    else if (maxY > H() - m) { b.y -= maxY - (H() - m); b.vy = -Math.abs(b.vy) * 0.88; b.va += b.vx * 0.04; }
+  };
+  const draw = b => {
+    b.el.style.transform = `translate3d(${b.x}px,${b.y}px,0) rotate(${b.a}deg)`;
+  };
+
+  // SAT：旋转矩形精确碰撞，返回最小穿透轴法线与深度
+  const sat = (a, b) => {
+    const ca = corners(a), cb = corners(b), aa = axes(a), ab = axes(b);
+    let best = Infinity, nx = 0, ny = 0;
+    const dcx = (b.x + b.w/2) - (a.x + a.w/2);
+    const dcy = (b.y + b.h/2) - (a.y + a.h/2);
+    for (const ax of [aa[0], aa[1], ab[0], ab[1]]) {
+      let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
+      for (const p of ca) {
+        const d = p[0]*ax[0] + p[1]*ax[1];
+        if (d < minA) minA = d;
+        if (d > maxA) maxA = d;
+      }
+      for (const p of cb) {
+        const d = p[0]*ax[0] + p[1]*ax[1];
+        if (d < minB) minB = d;
+        if (d > maxB) maxB = d;
+      }
+      const ov = Math.min(maxA, maxB) - Math.max(minA, minB);
+      if (ov <= 0) return null;
+      if (ov < best) {
+        best = ov;
+        const dir = dcx*ax[0] + dcy*ax[1];
+        nx = dir < 0 ? -ax[0] : ax[0];
+        ny = dir < 0 ? -ax[1] : ax[1];
+      }
+    }
+    return { nx, ny, depth: best };
+  };
+
+  // 位置修正 + 含转动惯量的法向/切向冲量
+  const resolve = (a, b, hit) => {
+    const { nx, ny, depth } = hit;
+    const ima = a.drag ? 0 : 1 / mass(a), imb = b.drag ? 0 : 1 / mass(b);
+    const iia = a.drag ? 0 : 1 / inertia(a), iib = b.drag ? 0 : 1 / inertia(b);
+    const sum = ima + imb;
+    if (!sum) return;
+    const corr = Math.max(depth - 0.2, 0) * 0.85 / sum;
+    if (!a.drag) { a.x -= nx * corr * ima; a.y -= ny * corr * ima; }
+    if (!b.drag) { b.x += nx * corr * imb; b.y += ny * corr * imb; }
+
+    const cax = a.x + a.w/2, cay = a.y + a.h/2;
+    const cbx = b.x + b.w/2, cby = b.y + b.h/2;
+    const cx = (cax + cbx)/2, cy = (cay + cby)/2;
+    const rax = cx - cax, ray = cy - cay, rbx = cx - cbx, rby = cy - cby;
+    const vax = a.vx - a.va * DEG * ray, vay = a.vy + a.va * DEG * rax;
+    const vbx = b.vx - b.va * DEG * rby, vby = b.vy + b.va * DEG * rbx;
+    const rvx = vbx - vax, rvy = vby - vay;
+    const vn = rvx * nx + rvy * ny;
+    if (vn < 0) {
+      const ran = rax * ny - ray * nx, rbn = rbx * ny - rby * nx;
+      const denom = sum + ran*ran*iia + rbn*rbn*iib;
+      const j = -(1 + 0.78) * vn / denom;
+      if (!a.drag) { a.vx -= j*nx*ima; a.vy -= j*ny*ima; a.va -= j*ran*iia/DEG; }
+      if (!b.drag) { b.vx += j*nx*imb; b.vy += j*ny*imb; b.va += j*rbn*iib/DEG; }
+      const tx = -ny, ty = nx, vt = rvx*tx + rvy*ty;
+      const rat = rax*ty - ray*tx, rbt = rbx*ty - rby*tx;
+      const denomT = sum + rat*rat*iia + rbt*rbt*iib;
+      const cap = 0.22 * Math.abs(j);
+      const jt = clamp(-vt / denomT, -cap, cap);
+      if (!a.drag) { a.vx -= jt*tx*ima; a.vy -= jt*ty*ima; a.va -= jt*rat*iia/DEG; }
+      if (!b.drag) { b.vx += jt*tx*imb; b.vy += jt*ty*imb; b.va += jt*rbt*iib/DEG; }
+    }
+    a.va = clamp(a.va, -9, 9);
+    b.va = clamp(b.va, -9, 9);
+  };
+
+  function split(b) {
+    if (b.gen >= MAX_GEN || bodies.length >= MAX_BODIES - 1) return;
+    const ang = Math.random() * Math.PI;
+    const ux = Math.cos(ang), uy = Math.sin(ang);
+    const scale = 0.9, fs = Math.max(9, Math.round(b.fs * 0.93));
+    const mk = sign => {
+      const el = b.el.cloneNode(true);
+      el.classList.add('split-clone');
+      el.style.transform = '';
+      el.style.zIndex = '1';
+      el.style.fontSize = fs + 'px';
+      el.style.padding = '9px 18px';
+      el.style.whiteSpace = 'nowrap';
+      document.body.appendChild(el);
+      const rect = el.getBoundingClientRect();
+      const w = rect.width || b.w * scale, h = rect.height || b.h * scale;
+      const cx = b.x + b.w/2, cy = b.y + b.h/2;
+      const item = {
+        el, w, h, fs, gen: b.gen + 1, split: true,
+        x: cx + sign*ux*w*0.45 - w/2,
+        y: cy + sign*uy*w*0.45 - h/2,
+        vx: clamp(b.vx + sign*ux*5.5, -32, 32),
+        vy: clamp(b.vy + sign*uy*5.5, -32, 32),
+        a: b.a + sign*12,
+        va: clamp(b.va + sign*1.6, -9, 9),
+        drag: false
+      };
+      bindBody(item);
+      return item;
+    };
+    const a = mk(-1), c = mk(1);
+    b.el.remove();
+    bodies = bodies.filter(x => x !== b);
+    bodies.push(a, c);
+    if (drag === b) drag = null;
+    draw(a); draw(c);
+  }
+
+  function bindBody(b) {
+    b.el.addEventListener('pointerdown', e => {
+      if (!party) return;
+      drag = b; b.drag = true;
+      b.el.style.zIndex = '999';
+      const rect = b.el.getBoundingClientRect();
+      ox = e.clientX - rect.left; oy = e.clientY - rect.top;
+      lx = e.clientX; ly = e.clientY;
+      downX = e.clientX; downY = e.clientY;
+      moved = false; b.vx = 0; b.vy = 0;
+      try { b.el.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    b.el.addEventListener('contextmenu', e => {
+      if (!party) return;
+      e.preventDefault(); e.stopPropagation();
+      split(b);
+    });
+  }
+
+  // 娱乐模式全局禁用右键菜单（含空白处、开关与页面其他区域）
+  window.addEventListener('contextmenu', e => {
+    if (party) e.preventDefault();
+  });
+  window.addEventListener('pointermove', e => {
+    if (!party || !drag) return;
+    const b = drag;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) moved = true;
+    const dx = e.clientX - lx, dy = e.clientY - ly;
+    b.vx = clamp(dx * 1.15, -32, 32);
+    b.vy = clamp(dy * 1.15, -32, 32);
+    b.va += (dx - dy) * 0.06;
+    b.x = e.clientX - ox; b.y = e.clientY - oy;
+    lx = e.clientX; ly = e.clientY;
+    limit(b);
+    draw(b);
+  });
+  window.addEventListener('pointerup', () => {
+    if (!party || !drag) return;
+    const b = drag;
+    b.drag = false;
+    b.el.style.zIndex = '1';
+    b.vx = clamp(b.vx * 1.35, -34, 34);
+    b.vy = clamp(b.vy * 1.35, -34, 34);
+    drag = null;
+    setTimeout(() => { moved = false; }, 0);
+  });
+  window.addEventListener('click', e => {
+    if (!party || e.target === toggle) return;
+    if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; }
+  }, true);
+
+  function tick() {
+    if (!party) return;
+    for (let i = 0; i < bodies.length; i++) {
+      const a = bodies[i];
+      if (!a.drag) {
+        a.x += a.vx; a.y += a.vy;
+        a.vx *= 0.9985; a.vy *= 0.9985;
+        const sp = Math.hypot(a.vx, a.vy);
+        if (sp < 0.7) {
+          const ang = Math.random() * Math.PI * 2;
+          a.vx += Math.cos(ang) * 0.35;
+          a.vy += Math.sin(ang) * 0.35;
+        }
+        if (sp > 30) { a.vx *= 30 / sp; a.vy *= 30 / sp; }
+        a.va = clamp(a.va * 0.996, -9, 9);
+        a.a += a.va;
+        limit(a);
+      }
+    }
+    // 数量多时降为 2 轮迭代，保持高分裂数的帧率
+    const rounds = bodies.length > 64 ? 2 : 3;
+    for (let k = 0; k < rounds; k++) {
+      for (let i = 0; i < bodies.length; i++) {
+        for (let j = i + 1; j < bodies.length; j++) {
+          const a = bodies[i], b = bodies[j];
+          const hit = sat(a, b);
+          if (hit) resolve(a, b, hit);
+        }
+      }
+      for (let i = 0; i < bodies.length; i++) limit(bodies[i]);
+    }
+    bodies.forEach(draw);
+    raf = requestAnimationFrame(tick);
+  }
+
+  toggle.addEventListener('click', () => {
+    party = !party;
+    if (party) {
+      const rects = btns.map(el => el.getBoundingClientRect());
+      document.body.classList.add('party');
+      bodies = btns.map((el, i) => {
+        const w = rects[i].width, h = rects[i].height;
+        return {
+          el, w, h, fs: 20, gen: 0, split: false,
+          x: clamp(rects[i].left, 12, Math.max(12, W() - 12 - w)),
+          y: clamp(rects[i].top, 12, Math.max(12, H() - 12 - h)),
+          vx: (Math.random() - 0.5) * 5,
+          vy: (Math.random() - 0.5) * 5,
+          a: Math.random() * 360,
+          va: (Math.random() - 0.5) * 3.5,
+          drag: false
+        };
+      });
+      if (!bound) { bound = true; bodies.forEach(bindBody); }
+      bodies.forEach(draw);
+      toggle.textContent = '娱乐模式';
+      raf = requestAnimationFrame(tick);
+    } else {
+      cancelAnimationFrame(raf); raf = 0;
+      drag = null; moved = false;
+      document.body.classList.remove('party');
+      btns.forEach(el => { el.style.transform = ''; el.style.zIndex = ''; });
+      bodies.filter(b => b.split).forEach(b => b.el.remove());
+      bodies = [];
+      toggle.textContent = '正经模式';
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -31,6 +31,26 @@
   const toggle = document.getElementById('mode-toggle');
   const btns = Array.from(document.querySelectorAll('button:not(#mode-toggle)'));
   if (!toggle || !btns.length) return;
+  // 继承来源页面模式：?party=1 表示娱乐模式，无参数表示正经模式
+  const urlHasParty = () => {
+    try { return new URLSearchParams(location.search).get('party') === '1'; }
+    catch (err) { return false; }
+  };
+  const syncModeURL = () => {
+    try {
+      const u = new URL(location.href);
+      if (party) u.searchParams.set('party', '1');
+      else u.searchParams.delete('party');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (err) {}
+  };
+  // 站内跳转时把当前模式带给目标页（外链不附加）
+  window.withMode = url => {
+    if (party && /^(?!https?:|\/\/|#|mailto:)/i.test(url)) {
+      return url + (url.includes('?') ? '&' : '?') + 'party=1';
+    }
+    return url;
+  };
   const W = () => window.innerWidth, H = () => window.innerHeight;
   const clamp = (v, lo, hi) => v < lo ? lo : (v > hi ? hi : v);
   const DEG = Math.PI / 180;
@@ -295,7 +315,9 @@
       bodies = [];
       toggle.textContent = '正经模式';
     }
+    syncModeURL();
   });
+  if (urlHasParty()) toggle.click();
 })();
 </script>
 </body>
