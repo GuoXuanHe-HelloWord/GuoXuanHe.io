@@ -26,7 +26,7 @@
 </head>
 <body>
 <canvas id="starfield" aria-hidden="true"></canvas>
-<button id="mode-toggle" type="button" title="切换正经模式 / 娱乐模式（娱乐模式禁用右键菜单，右键按钮可分裂）">正经模式</button>
+<button id="mode-toggle" type="button" title="切换正经模式 / 娱乐模式（禁用右键菜单；左键背景星光散开，右键背景星光聚拢；娱乐模式右键按钮可分裂）">正经模式</button>
 
     <input type="text" placeholder="用户名"><br>
     <input type="password" placeholder="密码"><br>
@@ -40,16 +40,17 @@
   const W = () => window.innerWidth, H = () => window.innerHeight;
   const clamp = (v, lo, hi) => v < lo ? lo : (v > hi ? hi : v);
   let stars = [], mx = null, my = null, pmx = null, pmy = null, mvx = 0, mvy = 0, last = 0;
+  let focus = null; // 右键聚拢目标 {x, y, until}
 
   function init() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     cv.width = Math.round(W() * dpr);
     cv.height = Math.round(H() * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const n = Math.min(200, Math.max(45, Math.round(W() * H() / 9500)));
+    const n = Math.min(360, Math.max(90, Math.round(W() * H() / 4200)));
     stars = Array.from({ length: n }, () => ({
       x: Math.random() * W(), y: Math.random() * H(),
-      bx: (Math.random() - 0.5) * 0.24, by: (Math.random() - 0.5) * 0.24,
+      bx: (Math.random() - 0.5) * 0.7, by: (Math.random() - 0.5) * 0.7,
       vx: 0, vy: 0,
       r: 0.6 + Math.random() * 1.5,
       a: 0.12 + Math.random() * 0.36,
@@ -57,9 +58,26 @@
       sp: 0.4 + Math.random() * 0.9
     }));
   }
+  function scatter(x, y) {
+    const reach = Math.hypot(W(), H());
+    for (const s of stars) {
+      let dx = s.x - x, dy = s.y - y, d = Math.hypot(dx, dy);
+      if (d < 1) { const ang = Math.random() * Math.PI * 2; dx = Math.cos(ang); dy = Math.sin(ang); d = 1; }
+      const imp = 3 + 8 * (1 - Math.min(1, d / reach));
+      s.vx += dx / d * imp; s.vy += dy / d * imp;
+    }
+    focus = null;
+  }
+  function gather(x, y) {
+    focus = { x, y, until: last + 1200 };
+  }
   function tick(t) {
     const dt = Math.min(2.5, (t - last) / 16.67 || 1); last = t;
     const w = W(), h = H(), R = 140;
+    if (focus && t > focus.until) {
+      focus = null;
+      for (const s of stars) { s.vx *= 0.35; s.vy *= 0.35; }
+    }
     ctx.clearRect(0, 0, w, h);
     for (const s of stars) {
       let near = 0;
@@ -69,25 +87,31 @@
           near = 1 - d / R;
           const f = near * 0.55 * dt;
           if (d > 0.01) { s.vx += dx / d * f; s.vy += dy / d * f; }
-          // 鼠标移动带来气流带动
           s.vx += mvx * 0.025 * near * dt;
           s.vy += mvy * 0.025 * near * dt;
         }
       }
-      s.vx += (s.bx - s.vx) * 0.025 * dt;
-      s.vy += (s.by - s.vy) * 0.025 * dt;
-      s.vx = clamp(s.vx, -6, 6); s.vy = clamp(s.vy, -6, 6);
+      let glow = near;
+      if (focus) {
+        const dx = focus.x - s.x, dy = focus.y - s.y, d = Math.hypot(dx, dy);
+        if (d > 10) { s.vx += dx / d * 0.28 * dt; s.vy += dy / d * 0.28 * dt; }
+        else { s.vx *= 0.9; s.vy *= 0.9; }
+        glow = Math.max(glow, Math.max(0, 1 - d / 220) * 0.7);
+      }
+      s.vx += (s.bx - s.vx) * 0.035 * dt;
+      s.vy += (s.by - s.vy) * 0.035 * dt;
+      s.vx = clamp(s.vx, -14, 14); s.vy = clamp(s.vy, -14, 14);
       s.x += s.vx * dt; s.y += s.vy * dt;
       if (s.x < -10) s.x = w + 10; else if (s.x > w + 10) s.x = -10;
       if (s.y < -10) s.y = h + 10; else if (s.y > h + 10) s.y = -10;
       const twinkle = 0.72 + 0.28 * Math.sin(t * 0.001 * s.sp + s.ph);
       ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r + near * 0.6, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(226,232,240,' + Math.min(0.85, s.a * twinkle + near * 0.28) + ')';
+      ctx.arc(s.x, s.y, s.r + glow * 0.6, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(226,232,240,' + Math.min(0.85, s.a * twinkle + glow * 0.28) + ')';
       ctx.fill();
     }
     mvx *= 0.85; mvy *= 0.85;
-    raf = requestAnimationFrame(tick);
+    requestAnimationFrame(tick);
   }
   window.addEventListener('pointermove', e => {
     if (pmx !== null) { mvx = clamp(e.clientX - pmx, -60, 60); mvy = clamp(e.clientY - pmy, -60, 60); }
@@ -96,6 +120,11 @@
   const leave = () => { mx = my = pmx = pmy = null; mvx = mvy = 0; };
   window.addEventListener('pointerleave', leave);
   document.addEventListener('mouseleave', leave);
+  window.addEventListener('pointerdown', e => {
+    if (e.target && e.target.closest && e.target.closest('button, input, a')) return;
+    if (e.button === 0) scatter(e.clientX, e.clientY);
+    else if (e.button === 2) gather(e.clientX, e.clientY);
+  });
   window.addEventListener('resize', init);
   init();
   requestAnimationFrame(t => { last = t; tick(t); });
@@ -292,9 +321,9 @@
     });
   }
 
-  // 娱乐模式全局禁用右键菜单（含空白处、开关与页面其他区域）
+  // 所有模式全局禁用右键菜单（含空白处、开关与按钮）
   window.addEventListener('contextmenu', e => {
-    if (party) e.preventDefault();
+    e.preventDefault();
   });
   window.addEventListener('pointermove', e => {
     if (!party || !drag) return;

@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>测试</title>
     <style>
-    button{padding:10px 20px;border:0;border-radius:8px;background:linear-gradient(90deg,#ff4757 0%,#ff7f50 14%,#ffa502 28%,#2ed573 42%,#00d2d3 56%,#1e90ff 70%,#a55eea 84%,#ff4757 100%);background-size:200% 100%;background-repeat:repeat-x;background-position:0% 50%;animation:rainbow-flow 7s linear infinite;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.3);font:inherit;font-size:20px;cursor:pointer;margin:6px 0;box-shadow:0 2px 8px rgba(0,0,0,.16);transition:filter .18s,box-shadow .18s}
+    button{padding:10px 20px;border:0;border-radius:8px;background:linear-gradient(90deg,#ff4757 0%,#ff7f50 14%,#ffa502 28%,#2ed573 42%,#00d2d3 56%,#1e90ff 70%,#a55eea 84%,#ff4757 100%);background-size:200% 100%;background-repeat:repeat-x;background-position:0% 50%;animation:rainbow-flow 7s linear infinite;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.3);font:inherit;font-size:20px;cursor:pointer;margin:6px 0;box-shadow:0 2px 8px rgba(0,0,0,.16);transition:filter .18s,box-shadow .18s;position:relative;z-index:1}
     button:hover{filter:brightness(1.12);box-shadow:0 5px 16px rgba(0,0,0,.24)}
-    #mode-toggle{position:fixed;top:6px;right:6px;z-index:10000;margin:0;padding:3px 7px;border:0;border-radius:6px;background:rgba(107,114,128,.12);color:rgba(55,65,81,.42);font:inherit;font-size:11px;line-height:1.2;cursor:pointer;box-shadow:none;opacity:.32;transition:opacity .2s,background .2s;animation:none}
-    #mode-toggle:hover,#mode-toggle:focus-visible{opacity:1;background:rgba(107,114,128,.28);color:#374151}
+    #mode-toggle{position:fixed;top:6px;right:6px;z-index:10000;margin:0;padding:3px 7px;border:0;border-radius:6px;background:rgba(148,163,184,.10);color:rgba(203,213,225,.45);font:inherit;font-size:11px;line-height:1.2;cursor:pointer;box-shadow:none;opacity:.32;transition:opacity .2s,background .2s;animation:none}
+    #mode-toggle:hover,#mode-toggle:focus-visible{opacity:1;background:rgba(148,163,184,.22);color:#e5e7eb}
     /* background-size:200% 配 position 0%→200% 恰好平移一整个渐变周期，首尾同色无缝 */
     button:nth-of-type(2n){animation-delay:-2.3s;animation-duration:8.2s}
     button:nth-of-type(3n){animation-delay:-4.7s;animation-duration:6.1s}
@@ -18,23 +18,118 @@
     body.party br{display:none}
     body.party button:not(#mode-toggle){position:fixed;left:0;top:0;margin:0;cursor:grab;user-select:none;touch-action:none;will-change:transform}
     body.party button:not(#mode-toggle):active{cursor:grabbing}
+    /* 星空背景：深色画布与底层星点 */
+    html,body{background:#141519;color:#e5e7eb}
+    #starfield{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;display:block}
+    input{position:relative;z-index:1;background:#23252c;color:#e5e7eb;border:1px solid #3f434e;border-radius:6px;padding:6px 10px;font:inherit}
     </style>
 </head>
 <body>
-<button id="mode-toggle" type="button" title="切换正经模式 / 娱乐模式（娱乐模式右键按钮可分裂）">正经模式</button>
+<canvas id="starfield" aria-hidden="true"></canvas>
+<button id="mode-toggle" type="button" title="切换正经模式 / 娱乐模式（娱乐模式禁用右键菜单，右键按钮可分裂）">正经模式</button>
 
     <input type="text" placeholder="用户名"><br>
     <input type="password" placeholder="密码"><br>
     <button>登录</button>
 <script>
 (() => {
+  const cv = document.getElementById('starfield');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return;
+  const W = () => window.innerWidth, H = () => window.innerHeight;
+  const clamp = (v, lo, hi) => v < lo ? lo : (v > hi ? hi : v);
+  let stars = [], mx = null, my = null, pmx = null, pmy = null, mvx = 0, mvy = 0, last = 0;
+
+  function init() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width = Math.round(W() * dpr);
+    cv.height = Math.round(H() * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const n = Math.min(200, Math.max(45, Math.round(W() * H() / 9500)));
+    stars = Array.from({ length: n }, () => ({
+      x: Math.random() * W(), y: Math.random() * H(),
+      bx: (Math.random() - 0.5) * 0.24, by: (Math.random() - 0.5) * 0.24,
+      vx: 0, vy: 0,
+      r: 0.6 + Math.random() * 1.5,
+      a: 0.12 + Math.random() * 0.36,
+      ph: Math.random() * Math.PI * 2,
+      sp: 0.4 + Math.random() * 0.9
+    }));
+  }
+  function tick(t) {
+    const dt = Math.min(2.5, (t - last) / 16.67 || 1); last = t;
+    const w = W(), h = H(), R = 140;
+    ctx.clearRect(0, 0, w, h);
+    for (const s of stars) {
+      let near = 0;
+      if (mx !== null) {
+        const dx = s.x - mx, dy = s.y - my, d = Math.hypot(dx, dy);
+        if (d < R) {
+          near = 1 - d / R;
+          const f = near * 0.55 * dt;
+          if (d > 0.01) { s.vx += dx / d * f; s.vy += dy / d * f; }
+          // 鼠标移动带来气流带动
+          s.vx += mvx * 0.025 * near * dt;
+          s.vy += mvy * 0.025 * near * dt;
+        }
+      }
+      s.vx += (s.bx - s.vx) * 0.025 * dt;
+      s.vy += (s.by - s.vy) * 0.025 * dt;
+      s.vx = clamp(s.vx, -6, 6); s.vy = clamp(s.vy, -6, 6);
+      s.x += s.vx * dt; s.y += s.vy * dt;
+      if (s.x < -10) s.x = w + 10; else if (s.x > w + 10) s.x = -10;
+      if (s.y < -10) s.y = h + 10; else if (s.y > h + 10) s.y = -10;
+      const twinkle = 0.72 + 0.28 * Math.sin(t * 0.001 * s.sp + s.ph);
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r + near * 0.6, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(226,232,240,' + Math.min(0.85, s.a * twinkle + near * 0.28) + ')';
+      ctx.fill();
+    }
+    mvx *= 0.85; mvy *= 0.85;
+    raf = requestAnimationFrame(tick);
+  }
+  window.addEventListener('pointermove', e => {
+    if (pmx !== null) { mvx = clamp(e.clientX - pmx, -60, 60); mvy = clamp(e.clientY - pmy, -60, 60); }
+    pmx = e.clientX; pmy = e.clientY; mx = e.clientX; my = e.clientY;
+  });
+  const leave = () => { mx = my = pmx = pmy = null; mvx = mvy = 0; };
+  window.addEventListener('pointerleave', leave);
+  document.addEventListener('mouseleave', leave);
+  window.addEventListener('resize', init);
+  init();
+  requestAnimationFrame(t => { last = t; tick(t); });
+})();
+</script>
+<script>
+(() => {
   const toggle = document.getElementById('mode-toggle');
   const btns = Array.from(document.querySelectorAll('button:not(#mode-toggle)'));
   if (!toggle || !btns.length) return;
+  // 继承来源页面模式：?party=1 表示娱乐模式，无参数表示正经模式
+  const urlHasParty = () => {
+    try { return new URLSearchParams(location.search).get('party') === '1'; }
+    catch (err) { return false; }
+  };
+  const syncModeURL = () => {
+    try {
+      const u = new URL(location.href);
+      if (party) u.searchParams.set('party', '1');
+      else u.searchParams.delete('party');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (err) {}
+  };
+  // 站内跳转时把当前模式带给目标页（外链不附加）
+  window.withMode = url => {
+    if (party && /^(?!https?:|\/\/|#|mailto:)/i.test(url)) {
+      return url + (url.includes('?') ? '&' : '?') + 'party=1';
+    }
+    return url;
+  };
   const W = () => window.innerWidth, H = () => window.innerHeight;
   const clamp = (v, lo, hi) => v < lo ? lo : (v > hi ? hi : v);
   const DEG = Math.PI / 180;
-  const MAX_GEN = 3, MAX_BODIES = 48;
+  const MAX_GEN = 6, MAX_BODIES = 128;
   let party = false, bodies = [], raf = 0, bound = false;
   let drag = null, ox = 0, oy = 0, lx = 0, ly = 0, downX = 0, downY = 0, moved = false;
 
@@ -144,14 +239,14 @@
     if (b.gen >= MAX_GEN || bodies.length >= MAX_BODIES - 1) return;
     const ang = Math.random() * Math.PI;
     const ux = Math.cos(ang), uy = Math.sin(ang);
-    const scale = 0.74, fs = Math.max(11, Math.round(b.fs * scale));
+    const scale = 0.9, fs = Math.max(9, Math.round(b.fs * 0.93));
     const mk = sign => {
       const el = b.el.cloneNode(true);
       el.classList.add('split-clone');
       el.style.transform = '';
       el.style.zIndex = '1';
       el.style.fontSize = fs + 'px';
-      el.style.padding = '6px 12px';
+      el.style.padding = '9px 18px';
       el.style.whiteSpace = 'nowrap';
       document.body.appendChild(el);
       const rect = el.getBoundingClientRect();
@@ -197,6 +292,10 @@
     });
   }
 
+  // 娱乐模式全局禁用右键菜单（含空白处、开关与页面其他区域）
+  window.addEventListener('contextmenu', e => {
+    if (party) e.preventDefault();
+  });
   window.addEventListener('pointermove', e => {
     if (!party || !drag) return;
     const b = drag;
@@ -244,8 +343,9 @@
         limit(a);
       }
     }
-    // 3 轮迭代分离，消除多体堆叠残留重叠
-    for (let k = 0; k < 3; k++) {
+    // 数量多时降为 2 轮迭代，保持高分裂数的帧率
+    const rounds = bodies.length > 64 ? 2 : 3;
+    for (let k = 0; k < rounds; k++) {
       for (let i = 0; i < bodies.length; i++) {
         for (let j = i + 1; j < bodies.length; j++) {
           const a = bodies[i], b = bodies[j];
@@ -290,7 +390,9 @@
       bodies = [];
       toggle.textContent = '正经模式';
     }
+    syncModeURL();
   });
+  if (urlHasParty()) toggle.click();
 })();
 </script>
 </body>
