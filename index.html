@@ -21,7 +21,7 @@
     </style>
 </head>
 <body>
-<button id="mode-toggle" type="button" title="切换正经模式 / 娱乐模式（娱乐模式右键按钮可分裂）">正经模式</button>
+<button id="mode-toggle" type="button" title="切换正经模式 / 娱乐模式（娱乐模式禁用右键菜单，右键按钮可分裂）">正经模式</button>
 
     <input type="text" placeholder="用户名"><br>
     <input type="password" placeholder="密码"><br>
@@ -34,7 +34,7 @@
   const W = () => window.innerWidth, H = () => window.innerHeight;
   const clamp = (v, lo, hi) => v < lo ? lo : (v > hi ? hi : v);
   const DEG = Math.PI / 180;
-  const MAX_GEN = 3, MAX_BODIES = 48;
+  const MAX_GEN = 6, MAX_BODIES = 128;
   let party = false, bodies = [], raf = 0, bound = false;
   let drag = null, ox = 0, oy = 0, lx = 0, ly = 0, downX = 0, downY = 0, moved = false;
 
@@ -144,14 +144,14 @@
     if (b.gen >= MAX_GEN || bodies.length >= MAX_BODIES - 1) return;
     const ang = Math.random() * Math.PI;
     const ux = Math.cos(ang), uy = Math.sin(ang);
-    const scale = 0.74, fs = Math.max(11, Math.round(b.fs * scale));
+    const scale = 0.9, fs = Math.max(9, Math.round(b.fs * 0.93));
     const mk = sign => {
       const el = b.el.cloneNode(true);
       el.classList.add('split-clone');
       el.style.transform = '';
       el.style.zIndex = '1';
       el.style.fontSize = fs + 'px';
-      el.style.padding = '6px 12px';
+      el.style.padding = '9px 18px';
       el.style.whiteSpace = 'nowrap';
       document.body.appendChild(el);
       const rect = el.getBoundingClientRect();
@@ -197,6 +197,10 @@
     });
   }
 
+  // 娱乐模式全局禁用右键菜单（含空白处、开关与页面其他区域）
+  window.addEventListener('contextmenu', e => {
+    if (party) e.preventDefault();
+  });
   window.addEventListener('pointermove', e => {
     if (!party || !drag) return;
     const b = drag;
@@ -244,8 +248,9 @@
         limit(a);
       }
     }
-    // 3 轮迭代分离，消除多体堆叠残留重叠
-    for (let k = 0; k < 3; k++) {
+    // 数量多时降为 2 轮迭代，保持高分裂数的帧率
+    const rounds = bodies.length > 64 ? 2 : 3;
+    for (let k = 0; k < rounds; k++) {
       for (let i = 0; i < bodies.length; i++) {
         for (let j = i + 1; j < bodies.length; j++) {
           const a = bodies[i], b = bodies[j];
