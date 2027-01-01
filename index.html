@@ -168,13 +168,31 @@
   }
   const maybeStartCombo = e => {
     if (!combo && (e.buttons & 3) === 3) {
-      combo = { start: last };
+      combo = { start: last, held: 3 }; // held: 当前仍按着的左右键位掩码 1=左键 2=右键
       focus = null;
       for (const s of stars) { s.vx = 0; s.vy = 0; }
     }
   };
+  // 松开非最后一个按钮时浏览器只派发 pointermove（pointerup 只在所有按钮松开时触发），
+  // 因此松键结算必须同时挂在 pointermove 与 pointerup 上，另一键仍按着不阻止触发。
+  const finishCombo = e => {
+    if (!combo) return;
+    const held = e.buttons & 3, prev = combo.held;
+    combo.held = held;
+    const released = prev & ~held;
+    if (!released && held !== 0) return; // 只是移动或按下，没有按键松开，手势继续
+    if (last - combo.start >= COMBO_HOLD) {
+      let which = released === 1 ? 0 : (released === 2 ? 2 : -1);
+      // 两键同时松开只发一个 buttons=0 事件时，按最后松开的键分流，不再全清
+      if (which < 0 && (e.button === 0 || e.button === 2)) which = e.button;
+      if (which === 0) { if (window.__resetButtons) window.__resetButtons(); }
+      else if (which === 2) resetStars();
+      combo = null;
+    } else if (held !== 3) combo = null;
+  };
   window.addEventListener('pointermove', e => {
     maybeStartCombo(e);
+    finishCombo(e);
     if (pmx !== null) { mvx = clamp(e.clientX - pmx, -60, 60); mvy = clamp(e.clientY - pmy, -60, 60); }
     pmx = e.clientX; pmy = e.clientY; mx = e.clientX; my = e.clientY;
   });
@@ -188,16 +206,7 @@
     if (e.button === 0) scatter(e.clientX, e.clientY);
     else if (e.button === 2) gather(e.clientX, e.clientY);
   });
-  window.addEventListener('pointerup', e => {
-    if (!combo) return;
-    const held = e.buttons & 3;
-    if (last - combo.start >= COMBO_HOLD) {
-      // 松任意一个键就执行并收工；按功能独立重置，互不牵连，不必两个都松
-      if (e.button === 0) { if (window.__resetButtons) window.__resetButtons(); }
-      else if (e.button === 2) resetStars();
-      combo = null;
-    } else if (held !== 3) combo = null;
-  });
+  window.addEventListener('pointerup', e => { finishCombo(e); });
   const cancelCombo = () => { combo = null; };
   // 右键常触发 pointercancel（Windows 原生菜单抢占指针），双键仍按着，不能取消手势
   window.addEventListener('pointercancel', () => {});
