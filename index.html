@@ -369,6 +369,7 @@
       const el = b.el.cloneNode(true);
       el.classList.add('split-clone');
       el.style.transform = '';
+      el.style.display = '';
       el.style.zIndex = '1';
       el.style.fontSize = fs + 'px';
       el.style.padding = '9px 18px';
@@ -391,7 +392,9 @@
       return item;
     };
     const a = mk(-1), c = mk(1);
-    b.el.remove();
+    // 分裂只隐藏被分裂的那一个原按钮（保留其 DOM 位置），不再从文档中移除：
+    // 切回正经模式时归一化即可原位恢复，右上角模式切换按钮始终不受影响。
+    b.el.style.display = 'none';
     bodies = bodies.filter(x => x !== b);
     bodies.push(a, c);
     if (drag === b) drag = null;
@@ -484,14 +487,21 @@
     raf = requestAnimationFrame(tick);
   }
 
-  // 双键长按重置：清除分裂分身、恢复初始按钮与物理状态
-  function resetButtons() {
+  // 归一化按钮 DOM 与物理状态：清分身、原位恢复被隐藏的原按钮、清内联样式与拖拽态。
+  // 只作用于 btns/bodies，绝不触碰 #mode-toggle / #help-toggle / #reset-toggle / .reset-sub。
+  // 幂等：无分身、无隐藏按钮、无拖拽时调用等价于空操作，可安全地重复调用。
+  function normalizeButtons() {
     bodies.filter(b => b.split).forEach(b => b.el.remove());
     btns.forEach(el => {
-      if (!el.isConnected) document.body.appendChild(el);
-      el.style.transform = ''; el.style.zIndex = '';
+      if (!el.isConnected) document.body.appendChild(el); // 兜底：外部移除也能恢复
+      el.style.transform = ''; el.style.zIndex = ''; el.style.display = '';
     });
+    bodies = [];
     drag = null; moved = false;
+  }
+  // 双键长按重置：在归一化基础上按当前模式重建物理状态
+  function resetButtons() {
+    normalizeButtons();
     if (party) {
       const rects = btns.map(el => el.getBoundingClientRect());
       bodies = btns.map((el, i) => {
@@ -509,12 +519,14 @@
       });
       if (!bound) { bound = true; bodies.forEach(bindBody); }
       bodies.forEach(draw);
-    } else bodies = [];
+    }
   }
   window.__resetButtons = resetButtons;
   toggle.addEventListener('click', () => {
     party = !party;
     if (party) {
+      normalizeButtons(); // 幂等：切进来先清残留，避免重复触发与状态残留
+      if (raf) { cancelAnimationFrame(raf); raf = 0; } // 防御：避免残留的物理循环并行
       const rects = btns.map(el => el.getBoundingClientRect());
       document.body.classList.add('party');
       bodies = btns.map((el, i) => {
@@ -535,12 +547,9 @@
       toggle.textContent = '娱乐模式';
       raf = requestAnimationFrame(tick);
     } else {
-      cancelAnimationFrame(raf); raf = 0;
-      drag = null; moved = false;
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
       document.body.classList.remove('party');
-      btns.forEach(el => { el.style.transform = ''; el.style.zIndex = ''; });
-      bodies.filter(b => b.split).forEach(b => b.el.remove());
-      bodies = [];
+      normalizeButtons(); // 分裂状态与正经模式同步：清分身、原位恢复原按钮、复位状态
       toggle.textContent = '正经模式';
     }
     syncModeURL();
