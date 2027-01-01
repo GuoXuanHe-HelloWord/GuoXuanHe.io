@@ -47,7 +47,7 @@
       <li><b>正经模式</b>：按钮按原排版静止排列；<b>娱乐模式</b>：按钮全屏漂浮、互相碰撞翻滚，可以按住拖拽甩飞。</li>
       <li><b>左键点背景</b>：星光从点击处向外散开；<b>右键点背景</b>：星光向点击处聚拢约 1 秒后散回。</li>
       <li><b>娱乐模式右键点按钮</b>：按钮分裂成两个（最多 6 代、128 个）。</li>
-      <li><b>左右键同时长按 3 秒</b>：先松左键＝只重置按钮，先松右键＝只重置星光；到 5 秒都没松＝全部重置。3 秒内松开则取消。</li>
+      <li><b>左右键同时长按 3 秒</b>：松左键＝重置按钮，松右键＝重置星光，两键都松则两者都重置；到 10 秒都没松＝全部重置。3 秒内松开则取消。</li>
       <li>全局禁用右键菜单与文本选中；从主页跳转的子页面会<b>继承当前模式</b>。</li>
     </ul>
     <span id="help-close" role="button" tabindex="0">关闭（Esc）</span>
@@ -68,7 +68,7 @@
   let stars = [], mx = null, my = null, pmx = null, pmy = null, mvx = 0, mvy = 0, last = 0;
   let focus = null; // 右键聚拢目标 {x, y, until}
   let combo = null; // 双键长按手势 {start}
-  const COMBO_HOLD = 3000, COMBO_ALL = 5000;
+  const COMBO_HOLD = 3000, COMBO_ALL = 10000;
   const resetStars = () => {
     focus = null;
     mx = my = pmx = pmy = null; mvx = mvy = 0;
@@ -151,7 +151,7 @@
   }
   const maybeStartCombo = e => {
     if (!combo && (e.buttons & 3) === 3) {
-      combo = { start: last };
+      combo = { start: last, done: 0 }; // done: 已结算的按键位掩码 1=左键 2=右键
       focus = null;
       for (const s of stars) { s.vx = 0; s.vy = 0; }
     }
@@ -174,14 +174,17 @@
   window.addEventListener('pointerup', e => {
     if (!combo) return;
     const held = e.buttons & 3;
-    if (last - combo.start >= COMBO_HOLD && held !== 0) {
-      if (e.button === 0) { if (window.__resetButtons) window.__resetButtons(); }
-      else if (e.button === 2) resetStars();
-      combo = null;
+    if (last - combo.start >= COMBO_HOLD) {
+      // 只要松了就结算：左键→按钮，右键→星光；两键全松时两者都结算，各自最多一次
+      const released = held === 0 ? 3 : (e.button === 0 ? 1 : e.button === 2 ? 2 : 0);
+      if ((released & 1) && !(combo.done & 1)) { if (window.__resetButtons) window.__resetButtons(); combo.done |= 1; }
+      if ((released & 2) && !(combo.done & 2)) { resetStars(); combo.done |= 2; }
+      if (held === 0) combo = null;
     } else if (held !== 3) combo = null;
   });
   const cancelCombo = () => { combo = null; };
-  window.addEventListener('pointercancel', cancelCombo);
+  // 右键常触发 pointercancel（Windows 原生菜单抢占指针），双键仍按着，不能取消手势
+  window.addEventListener('pointercancel', () => {});
   window.addEventListener('blur', cancelCombo);
   window.addEventListener('resize', init);
   // 所有界面禁止选中文本，输入框保留编辑选择
