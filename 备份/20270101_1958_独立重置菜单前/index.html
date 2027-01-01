@@ -47,7 +47,7 @@
       <li><b>正经模式</b>：按钮按原排版静止排列；<b>娱乐模式</b>：按钮全屏漂浮、互相碰撞翻滚，可以按住拖拽甩飞。</li>
       <li><b>左键点背景</b>：星光从点击处向外散开；<b>右键点背景</b>：星光向点击处聚拢约 1 秒后散回。</li>
       <li><b>娱乐模式右键点按钮</b>：按钮分裂成两个（最多 6 代、128 个）。</li>
-      <li><b>左右键同时长按 3 秒</b>：先松左键＝只重置按钮，先松右键＝只重置星光；到 10 秒都没松＝全部重置。3 秒内松开则取消。</li>
+      <li><b>左右键同时长按 3 秒</b>：松左键＝重置按钮，松右键＝重置星光，松任意一个即执行、不必两个都松；到 10 秒都没松＝全部重置。3 秒内松开则取消。</li>
       <li>全局禁用右键菜单与文本选中；从主页跳转的子页面会<b>继承当前模式</b>。</li>
     </ul>
     <span id="help-close" role="button" tabindex="0">关闭（Esc）</span>
@@ -174,14 +174,17 @@
   window.addEventListener('pointerup', e => {
     if (!combo) return;
     const held = e.buttons & 3;
-    if (last - combo.start >= COMBO_HOLD && held !== 0) {
-      if (e.button === 0) { if (window.__resetButtons) window.__resetButtons(); }
+    if (last - combo.start >= COMBO_HOLD) {
+      // 松任意一个键就执行：左键→按钮，右键→星光；不必两个都松，执行后手势立即结束
+      if (held === 0) resetAll();
+      else if (e.button === 0) { if (window.__resetButtons) window.__resetButtons(); }
       else if (e.button === 2) resetStars();
       combo = null;
     } else if (held !== 3) combo = null;
   });
   const cancelCombo = () => { combo = null; };
-  window.addEventListener('pointercancel', cancelCombo);
+  // 右键常触发 pointercancel（Windows 原生菜单抢占指针），双键仍按着，不能取消手势
+  window.addEventListener('pointercancel', () => {});
   window.addEventListener('blur', cancelCombo);
   window.addEventListener('resize', init);
   // 所有界面禁止选中文本，输入框保留编辑选择
