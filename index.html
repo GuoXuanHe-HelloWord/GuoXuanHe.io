@@ -174,14 +174,16 @@
   window.addEventListener('pointerup', e => {
     if (!combo) return;
     const held = e.buttons & 3;
-    if (last - combo.start >= COMBO_HOLD && held !== 0) {
-      if (e.button === 0) { if (window.__resetButtons) window.__resetButtons(); }
+    if (last - combo.start >= COMBO_HOLD) {
+      if (held === 0) resetAll();
+      else if (e.button === 0) { if (window.__resetButtons) window.__resetButtons(); }
       else if (e.button === 2) resetStars();
       combo = null;
     } else if (held !== 3) combo = null;
   });
   const cancelCombo = () => { combo = null; };
-  window.addEventListener('pointercancel', cancelCombo);
+  // 右键常触发 pointercancel（Windows 原生菜单抢占指针），双键仍按着，不能取消手势
+  window.addEventListener('pointercancel', () => {});
   window.addEventListener('blur', cancelCombo);
   window.addEventListener('resize', init);
   // 所有界面禁止选中文本，输入框保留编辑选择
