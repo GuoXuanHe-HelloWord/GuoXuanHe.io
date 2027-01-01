@@ -47,7 +47,7 @@
       <li><b>正经模式</b>：按钮按原排版静止排列；<b>娱乐模式</b>：按钮全屏漂浮、互相碰撞翻滚，可以按住拖拽甩飞。</li>
       <li><b>左键点背景</b>：星光从点击处向外散开；<b>右键点背景</b>：星光向点击处聚拢约 1 秒后散回。</li>
       <li><b>娱乐模式右键点按钮</b>：按钮分裂成两个（最多 6 代、128 个）。</li>
-      <li><b>左右键同时长按 3 秒</b>：先松左键＝只重置按钮，先松右键＝只重置星光；到 5 秒都没松＝全部重置。3 秒内松开则取消。</li>
+      <li><b>左右键同时长按 3 秒</b>：先松左键＝只重置按钮，先松右键＝只重置星光；到 10 秒都没松＝全部重置。3 秒内松开则取消。</li>
       <li>全局禁用右键菜单与文本选中；从主页跳转的子页面会<b>继承当前模式</b>。</li>
     </ul>
     <span id="help-close" role="button" tabindex="0">关闭（Esc）</span>
@@ -68,7 +68,7 @@
   let stars = [], mx = null, my = null, pmx = null, pmy = null, mvx = 0, mvy = 0, last = 0;
   let focus = null; // 右键聚拢目标 {x, y, until}
   let combo = null; // 双键长按手势 {start}
-  const COMBO_HOLD = 3000, COMBO_ALL = 5000;
+  const COMBO_HOLD = 3000, COMBO_ALL = 10000;
   const resetStars = () => {
     focus = null;
     mx = my = pmx = pmy = null; mvx = mvy = 0;
