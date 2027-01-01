@@ -19,9 +19,9 @@
     body.party button:not(#mode-toggle){position:fixed;left:0;top:0;margin:0;cursor:grab;user-select:none;touch-action:none;will-change:transform}
     body.party button:not(#mode-toggle):active{cursor:grabbing}
     /* 星空背景：深色画布与底层星点 */
-    html,body{background:#141519;color:#e5e7eb}
+    html,body{background:#141519;color:#e5e7eb;user-select:none;-webkit-user-select:none;-ms-user-select:none}
     #starfield{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;display:block}
-    input{position:relative;z-index:1;background:#23252c;color:#e5e7eb;border:1px solid #3f434e;border-radius:6px;padding:6px 10px;font:inherit}
+    input{position:relative;z-index:1;user-select:text;-webkit-user-select:text;-ms-user-select:text;background:#23252c;color:#e5e7eb;border:1px solid #3f434e;border-radius:6px;padding:6px 10px;font:inherit}
     </style>
 </head>
 <body>
@@ -41,13 +41,22 @@
   const clamp = (v, lo, hi) => v < lo ? lo : (v > hi ? hi : v);
   let stars = [], mx = null, my = null, pmx = null, pmy = null, mvx = 0, mvy = 0, last = 0;
   let focus = null; // 右键聚拢目标 {x, y, until}
+  let combo = null; // 双键长按手势 {start}
+  const COMBO_HOLD = 3000, COMBO_ALL = 5000;
+  const resetStars = () => {
+    focus = null;
+    mx = my = pmx = pmy = null; mvx = mvy = 0;
+    init();
+  };
+  const resetAll = () => { resetStars(); if (window.__resetButtons) window.__resetButtons(); };
+  window.__comboActive = () => combo !== null;
 
   function init() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     cv.width = Math.round(W() * dpr);
     cv.height = Math.round(H() * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const n = Math.min(360, Math.max(90, Math.round(W() * H() / 4200)));
+    const n = Math.min(1200, Math.max(280, Math.round(W() * H() / 1200)));
     stars = Array.from({ length: n }, () => ({
       x: Math.random() * W(), y: Math.random() * H(),
       bx: (Math.random() - 0.5) * 0.7, by: (Math.random() - 0.5) * 0.7,
@@ -74,6 +83,7 @@
   function tick(t) {
     const dt = Math.min(2.5, (t - last) / 16.67 || 1); last = t;
     const w = W(), h = H(), R = 140;
+    if (combo && t - combo.start >= COMBO_ALL) { resetAll(); combo = null; }
     if (focus && t > focus.until) {
       focus = null;
       for (const s of stars) { s.vx *= 0.35; s.vy *= 0.35; }
@@ -113,7 +123,15 @@
     mvx *= 0.85; mvy *= 0.85;
     requestAnimationFrame(tick);
   }
+  const maybeStartCombo = e => {
+    if (!combo && (e.buttons & 3) === 3) {
+      combo = { start: last };
+      focus = null;
+      for (const s of stars) { s.vx = 0; s.vy = 0; }
+    }
+  };
   window.addEventListener('pointermove', e => {
+    maybeStartCombo(e);
     if (pmx !== null) { mvx = clamp(e.clientX - pmx, -60, 60); mvy = clamp(e.clientY - pmy, -60, 60); }
     pmx = e.clientX; pmy = e.clientY; mx = e.clientX; my = e.clientY;
   });
@@ -121,11 +139,35 @@
   window.addEventListener('pointerleave', leave);
   document.addEventListener('mouseleave', leave);
   window.addEventListener('pointerdown', e => {
+    maybeStartCombo(e);
+    if (combo || (e.buttons & 3) === 3) return;
     if (e.target && e.target.closest && e.target.closest('button, input, a')) return;
     if (e.button === 0) scatter(e.clientX, e.clientY);
     else if (e.button === 2) gather(e.clientX, e.clientY);
   });
+  window.addEventListener('pointerup', e => {
+    if (!combo) return;
+    const held = e.buttons & 3;
+    if (last - combo.start >= COMBO_HOLD && held !== 0) {
+      if (e.button === 0) { if (window.__resetButtons) window.__resetButtons(); }
+      else if (e.button === 2) resetStars();
+      combo = null;
+    } else if (held !== 3) combo = null;
+  });
+  const cancelCombo = () => { combo = null; };
+  window.addEventListener('pointercancel', cancelCombo);
+  window.addEventListener('blur', cancelCombo);
   window.addEventListener('resize', init);
+  // 所有界面禁止选中文本，输入框保留编辑选择
+  window.addEventListener('selectstart', e => {
+    if (e.target && e.target.closest && e.target.closest('input, textarea')) return;
+    e.preventDefault();
+  }, true);
+  window.addEventListener('pointerdown', e => {
+    if (e.target && e.target.closest && e.target.closest('input, textarea')) return;
+    const sel = window.getSelection();
+    if (sel) sel.removeAllRanges();
+  }, true);
   init();
   requestAnimationFrame(t => { last = t; tick(t); });
 })();
@@ -304,7 +346,7 @@
 
   function bindBody(b) {
     b.el.addEventListener('pointerdown', e => {
-      if (!party) return;
+      if (!party || (window.__comboActive && window.__comboActive())) return;
       drag = b; b.drag = true;
       b.el.style.zIndex = '999';
       const rect = b.el.getBoundingClientRect();
@@ -315,7 +357,7 @@
       try { b.el.setPointerCapture(e.pointerId); } catch (err) {}
     });
     b.el.addEventListener('contextmenu', e => {
-      if (!party) return;
+      if (!party || (window.__comboActive && window.__comboActive())) return;
       e.preventDefault(); e.stopPropagation();
       split(b);
     });
@@ -388,6 +430,34 @@
     raf = requestAnimationFrame(tick);
   }
 
+  // 双键长按重置：清除分裂分身、恢复初始按钮与物理状态
+  function resetButtons() {
+    bodies.filter(b => b.split).forEach(b => b.el.remove());
+    btns.forEach(el => {
+      if (!el.isConnected) document.body.appendChild(el);
+      el.style.transform = ''; el.style.zIndex = '';
+    });
+    drag = null; moved = false;
+    if (party) {
+      const rects = btns.map(el => el.getBoundingClientRect());
+      bodies = btns.map((el, i) => {
+        const w = rects[i].width, h = rects[i].height;
+        return {
+          el, w, h, fs: 20, gen: 0, split: false,
+          x: clamp(rects[i].left, 12, Math.max(12, W() - 12 - w)),
+          y: clamp(rects[i].top, 12, Math.max(12, H() - 12 - h)),
+          vx: (Math.random() - 0.5) * 5,
+          vy: (Math.random() - 0.5) * 5,
+          a: Math.random() * 360,
+          va: (Math.random() - 0.5) * 3.5,
+          drag: false
+        };
+      });
+      if (!bound) { bound = true; bodies.forEach(bindBody); }
+      bodies.forEach(draw);
+    } else bodies = [];
+  }
+  window.__resetButtons = resetButtons;
   toggle.addEventListener('click', () => {
     party = !party;
     if (party) {
